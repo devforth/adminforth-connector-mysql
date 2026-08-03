@@ -15,7 +15,8 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
         uri: url,
         waitForConnections: true,
         connectionLimit: 10,  // Adjust based on your needs
-        queueLimit: 0
+        queueLimit: 0,
+        timezone: 'Z',
       });
     } catch (e) {
       afLogger.error(`Failed to connect to MySQL: ${e}`);

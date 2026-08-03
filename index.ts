@@ -205,7 +205,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       if (!value) {
         return null;
       }
-      return dayjs().utc(value).toISOString();
+      return dayjs.utc(value).toISOString();
     } else if (field.type == AdminForthDataTypes.DATE) {
       return value || null;
     } else if (field.type == AdminForthDataTypes.TIME) {

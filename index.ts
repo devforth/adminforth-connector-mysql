@@ -1,6 +1,6 @@
 import dayjs from 'dayjs';
 import utc from 'dayjs/plugin/utc.js';
-import { AdminForthResource, IAdminForthSingleFilter, IAdminForthAndOrFilter, IAdminForthDataSourceConnector, AdminForthConfig, IAggregationRule, IGroupByRule, IGroupByDateTrunc, AdminForthBaseConnector } from 'adminforth';
+import { AdminForthResource, IAdminForthSingleFilter, IAdminForthAndOrFilter, IAdminForthDataSourceConnector, AdminForthConfig, IAggregationRule, IGroupByRule, IGroupByDateTrunc, AdminForthBaseConnector, AdminForthResourceColumn } from 'adminforth';
 import { AdminForthDataTypes,  AdminForthFilterOperators, AdminForthSortDirections, } from 'adminforth';
 import mysql from 'mysql2/promise';
 import { dbLogger, afLogger, checkIfFieldIsInsideResourceColumns } from 'adminforth';
@@ -541,6 +541,13 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
   async createRecordOriginalValues({ resource, record }: { resource: AdminForthResource; record: Record<string, any> }): Promise<string> {
     const tableName = resource.table;
     const columns = Object.keys(record);
+
+    const knownColumns = new Set(resource.dataSourceColumns.map((col: AdminForthResourceColumn) => col.name));
+    const unknownColumn = columns.find((colName) => !knownColumns.has(colName));
+    if (unknownColumn) {
+      throw new Error(`Invalid column name: ${unknownColumn}`);
+    }
+
     const placeholders = columns.map(() => '?').join(', ');
     const values = columns.map((colName) => typeof record[colName] === 'undefined' ? null : record[colName]);
     const q = `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders})`;

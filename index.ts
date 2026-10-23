@@ -164,7 +164,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
         field.type = AdminForthDataTypes.STRING;
         field._underlineType = 'char';
         const length = baseType.match(/\d+/);
-        field.minLength = length ? parseInt(length[0]) : null;
+        // no minLength: MySQL pads shorter values and strips the padding on read
         field.maxLength = length ? parseInt(length[0]) : null;
       } else if (baseType.endsWith('text')) {
         field.type = AdminForthDataTypes.TEXT;

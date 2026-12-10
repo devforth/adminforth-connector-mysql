@@ -553,8 +553,10 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     const values = columns.map((colName) => typeof record[colName] === 'undefined' ? null : record[colName]);
     const q = `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders})`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(values)}`);
-    const ret = await this.client.execute(q, values);
-    return ret.insertId;
+    const [ret] = await this.client.execute(q, values);
+    // insertId is the AUTO_INCREMENT value, so it is the new id only for an integer primary key
+    const integerPrimaryKey = resource.dataSourceColumns.find((c) => c.primaryKey)?.type === AdminForthDataTypes.INTEGER;
+    return integerPrimaryKey && ret.insertId ? ret.insertId : undefined as unknown as string;
   }
 
   async updateRecordOriginalValues({ resource, recordId,  newValues }: { resource: AdminForthResource; recordId: any; newValues: Record<string, any> }) {
@@ -569,7 +571,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     const q = `DELETE FROM ${resource.table} WHERE ${this.getPrimaryKey(resource)} = ?`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify([recordId])}`);
     const res = await this.client.execute(q, [recordId]);
-    return res.rowCount > 0;
+    return res[0].affectedRows > 0;
   }
 
   async deleteMany({ resource, recordIds }: { resource: AdminForthResource; recordIds: string[] }): Promise<number> {

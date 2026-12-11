@@ -553,7 +553,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     const values = columns.map((colName) => typeof record[colName] === 'undefined' ? null : record[colName]);
     const q = `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders})`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(values)}`);
-    const ret = await this.client.execute(q, values);
+    const [ret] = await this.client.execute(q, values);
     return ret.insertId;
   }
 

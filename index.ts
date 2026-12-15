@@ -11,8 +11,12 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
 
   async setupClient(url: string): Promise<void> {
     try {
+      const uri = new URL(url);
+      if (!uri.searchParams.has('maxPreparedStatements')) {
+        uri.searchParams.set('maxPreparedStatements', '100');
+      }
       this.client = mysql.createPool({
-        uri: url,
+        uri: uri.toString(),
         waitForConnections: true,
         connectionLimit: 10,  // Adjust based on your needs
         queueLimit: 0,
@@ -490,7 +494,10 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     let selectQuery = `SELECT ${selectedColumns} FROM ${tableName}`;
     if (where) selectQuery += ` ${where}`;
     if (orderBy) selectQuery += ` ${orderBy}`;
-    if (limit) selectQuery += ` LIMIT ${limit}`;
+    if ([limit, offset].some((v) => v != null && !(Number.isSafeInteger(v) && v >= 0))) {
+      throw new Error(`Invalid limit or offset: ${limit}, ${offset}`);
+    }
+    if (limit != null) selectQuery += ` LIMIT ${limit}`;
     if (offset) selectQuery += ` OFFSET ${offset}`;
 
     dbLogger.trace(`🪲📜 MySQL Q: ${selectQuery} values: ${JSON.stringify(filterValues)}`);

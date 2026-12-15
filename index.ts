@@ -17,9 +17,6 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       }
       this.client = mysql.createPool({
         uri: uri.toString(),
-        waitForConnections: true,
-        connectionLimit: 10,  // Adjust based on your needs
-        queueLimit: 0,
         timezone: 'Z',
       });
     } catch (e) {

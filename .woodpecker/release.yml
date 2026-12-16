@@ -5,6 +5,15 @@ clone:
       partial: false
       depth: 5
 
+services:
+  mysql:
+    image: mysql:8.4
+    when:
+      - event: [push, pull_request]
+    environment:
+      MYSQL_ROOT_PASSWORD: test
+      MYSQL_DATABASE: test
+
 steps:
   init-secrets:
     when:
@@ -15,6 +24,18 @@ steps:
         from_secret: VAULT_TOKEN
     commands:
       - infisical export --domain https://vault.devforth.io/api --format=dotenv-export --env="prod" > /woodpecker/deploy.vault.env
+
+  test:
+    image: node:24-bookworm
+    when:
+      - event: [push, pull_request]
+    environment:
+      MYSQL_TEST_URL: mysql://root:test@mysql:3306/test?allowPublicKeyRetrieval=true
+    commands:
+      - corepack enable
+      - corepack install --global pnpm@11.24.0
+      - pnpm install
+      - pnpm test
 
   build:
     image: node:24-bookworm

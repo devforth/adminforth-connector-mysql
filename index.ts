@@ -566,7 +566,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
   }
 
   async updateRecordOriginalValues({ resource, recordId,  newValues }: { resource: AdminForthResource; recordId: any; newValues: Record<string, any> }) {
-    const values = [...Object.values(newValues), recordId];
+    const values = [...Object.values(newValues).map((value) => value ?? null), recordId];
     const columnsWithPlaceholders = Object.keys(newValues).map((col) => `${col} = ?`).join(', ');
     const q = `UPDATE ${resource.table} SET ${columnsWithPlaceholders} WHERE ${this.getPrimaryKey(resource)} = ?`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(values)}`);

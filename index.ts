@@ -18,6 +18,8 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       this.client = mysql.createPool({
         uri: uri.toString(),
         timezone: 'Z',
+        // BIGINT past 2^53 comes as the exact string, a JS number would round it
+        supportBigNumbers: true,
       });
     } catch (e) {
       afLogger.error(`Failed to connect to MySQL: ${e}`);

@@ -198,7 +198,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       field._baseTypeDebug = baseType;
       field.primaryKey = row.Key === 'PRI';
       field.default = row.Default;
-      field.required = row.Null === 'NO' && !row.Default;
+      field.required = row.Null === 'NO' && !row.Default && !/auto_increment|generated/i.test(row.Extra);
       fieldTypes[row.Field] = field
     });
     return fieldTypes;

@@ -178,7 +178,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       } else if (baseType.startsWith('json')) {
         field.type = AdminForthDataTypes.JSON;
         field._underlineType = 'json';
-      } else if (baseType.startsWith('time')) {
+      } else if (baseType.startsWith('time') && !baseType.startsWith('timestamp')) {
         field.type = AdminForthDataTypes.TIME;
         field._underlineType = 'time';
       } else if (baseType.startsWith('datetime') || baseType.startsWith('timestamp')) {
@@ -241,7 +241,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       if (!value) {
         return null;
       }
-      return dayjs.utc(value).format('YYYY-MM-DD HH:mm:ss');
+      return dayjs.utc(value).format(/\(\d\)/.test(field._baseTypeDebug) ? 'YYYY-MM-DD HH:mm:ss.SSS' : 'YYYY-MM-DD HH:mm:ss');
     } else if (field.type == AdminForthDataTypes.BOOLEAN) {
       return value === null ? null : (value ? true : false);
     } else if (field.type == AdminForthDataTypes.JSON) {
@@ -376,7 +376,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       } else {
         const g = groupByRule as IGroupByDateTrunc;
         const tz = g.timezone ?? 'UTC';
-        const innerExpr = `COALESCE(CONVERT_TZ(\`${g.field}\`, 'UTC', '${tz}'), \`${g.field}\`)`;
+        const innerExpr = resource.dataSourceColumns.find((c) => c.name === g.field)?._underlineType === 'date' ? `\`${g.field}\`` : `COALESCE(CONVERT_TZ(\`${g.field}\`, 'UTC', '${tz}'), \`${g.field}\`)`;
         switch (g.truncation) {
           case 'day':   groupExpr = `DATE_FORMAT(${innerExpr}, '%Y-%m-%d')`; break;
           case 'month': groupExpr = `DATE_FORMAT(${innerExpr}, '%Y-%m-01')`; break;

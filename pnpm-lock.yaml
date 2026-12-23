@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      bson:
-        specifier: ^7.3.4
-        version: 7.3.4
       dayjs:
         specifier: ^1.11.23
         version: 1.11.23
@@ -614,10 +611,6 @@ packages:
 
   bson@7.2.0:
     resolution: {integrity: sha512-YCEo7KjMlbNlyHhz7zAZNDpIpQbd+wOEHJYezv0nMYTn4x31eIUM2yomNNubclAt63dObUzKHWsBLJ9QcZNSnQ==}
-    engines: {node: '>=20.19.0'}
-
-  bson@7.3.4:
-    resolution: {integrity: sha512-eb33j2Ha6xgygjJ8bhI3sYaI9cLAbSaopZLRJQ5/rxk32XyBSoVVcbeHIzVGJx1SyQpyyoElkoEZgQrg+RVVoA==}
     engines: {node: '>=20.19.0'}
 
   buffer-equal-constant-time@1.0.1:
@@ -3032,8 +3025,6 @@ snapshots:
       fill-range: 7.1.1
 
   bson@7.2.0: {}
-
-  bson@7.3.4: {}
 
   buffer-equal-constant-time@1.0.1: {}
 

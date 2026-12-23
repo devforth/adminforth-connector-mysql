@@ -38,7 +38,6 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "bson": "^7.3.4",
     "dayjs": "^1.11.23",
     "mysql2": "^3.26.0"
   },

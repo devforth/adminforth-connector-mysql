@@ -51,7 +51,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
   async getAllTables(): Promise<Array<string>> {
     const [rows] = await this.client.query(
         `
-        SELECT table_name
+        SELECT table_name AS TABLE_NAME
         FROM information_schema.tables
         WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE';
         `
@@ -61,7 +61,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
 
   async getAllColumnsInTable(tableName: string): Promise<Array<{ name: string; sampleValue?: any }>> {
     const [columns] = await this.client.query(
-      `SELECT column_name FROM information_schema.columns WHERE table_name = ? AND table_schema = DATABASE()`,
+      `SELECT column_name AS COLUMN_NAME FROM information_schema.columns WHERE table_name = ? AND table_schema = DATABASE()`,
       [tableName]
     );
   
@@ -206,7 +206,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
 
   getFieldValue(field: any, value: any) {
     if (field.type == AdminForthDataTypes.DATETIME) {
-      if (!value) {
+      if (!value || !dayjs.utc(value).isValid()) {
         return null;
       }
       return dayjs.utc(value).toISOString();
@@ -215,7 +215,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     } else if (field.type == AdminForthDataTypes.TIME) {
       return value || null;
     } else if (field.type == AdminForthDataTypes.BOOLEAN) {
-      return value === null ? null : !!value;
+      return value === null ? null : Buffer.isBuffer(value) ? value.some(Boolean) : !!value;
     } else if (field.type == AdminForthDataTypes.JSON) {
       if (typeof value === 'string') {
         try {
@@ -496,7 +496,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     if ([limit, offset].some((v) => v != null && !(Number.isSafeInteger(v) && v >= 0))) {
       throw new Error(`Invalid limit or offset: ${limit}, ${offset}`);
     }
-    if (limit != null) selectQuery += ` LIMIT ${limit}`;
+    if (limit != null || offset) selectQuery += ` LIMIT ${limit ?? '18446744073709551615'}`;
     if (offset) selectQuery += ` OFFSET ${offset}`;
 
     dbLogger.trace(`🪲📜 MySQL Q: ${selectQuery} values: ${JSON.stringify(filterValues)}`);

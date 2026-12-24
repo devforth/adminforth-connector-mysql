@@ -26,6 +26,23 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     }
   }
 
+  // MySQL keeps the parameter types of a prepared statement between runs, and mysql2 caches a statement by its text
+  private execute(sql: string, values: any[]) {
+    return this.client.execute(`${sql} /* ${values.map((value) => typeof value).join(' ')} */`, values);
+  }
+
+  // MySQL compares a text with a number as numbers, so 0 equals every text that does not start with a digit
+  private numberToText(resource: AdminForthResource, value: any, field = this.getPrimaryKey(resource)): any {
+    const column: any = resource.dataSourceColumns.find((c) => c.name === field);
+    const isText = [AdminForthDataTypes.STRING, AdminForthDataTypes.TEXT, 'unknown'].includes(column?.type)
+      && /^(var|tiny|medium|long)?(char|text|binary|blob)/.test(column._baseTypeDebug);
+    if (!isText) {
+      return value;
+    }
+    // MySQL itself stores true in a text column as '1'
+    return typeof value === 'boolean' ? String(+value) : ['number', 'bigint'].includes(typeof value) ? String(value) : value;
+  }
+
   OperatorsMap = {
     [AdminForthFilterOperators.EQ]: '=',
     [AdminForthFilterOperators.NE]: '<>',
@@ -255,6 +272,17 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
   }
 
 
+  validateAndNormalizeFilters(filters: any, resource: AdminForthResource) {
+    const result = super.validateAndNormalizeFilters(filters, resource);
+    const filter = result.normalizedFilters as any;
+    if ([AdminForthFilterOperators.EQ, AdminForthFilterOperators.NE].includes(filter?.operator)) {
+      filter.value = this.numberToText(resource, filter.value, filter.field);
+    } else if ([AdminForthFilterOperators.IN, AdminForthFilterOperators.NIN].includes(filter?.operator)) {
+      filter.value = filter.value.map((value: any) => this.numberToText(resource, value, filter.field));
+    }
+    return result;
+  }
+
   getFilterString(filter: IAdminForthSingleFilter | IAdminForthAndOrFilter): string {
     if ((filter as IAdminForthSingleFilter).field) {
       // Field-to-field comparison support
@@ -414,7 +442,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       let query = `SELECT ${selectParts.join(', ')} FROM \`${tableName}\` ${where}`;
       if (groupExprs.length) query += ` GROUP BY ${groupExprs.join(', ')} ORDER BY ${groupExprs.join(', ')} ASC`;
       dbLogger.trace(`🪲📜 MySQL AGG Q: ${query} values: ${JSON.stringify(filterValues)}`);
-      const [result] = await this.client.execute(query, filterValues);
+      const [result] = await this.execute(query, filterValues);
       rows = result as AggRow[];
     }
 
@@ -453,7 +481,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       }
 
       dbLogger.trace(`🪲📜 MySQL MEDIAN Q: ${medianQuery} values: ${JSON.stringify(filterValues)}`);
-      const [medianResult] = await this.client.execute(medianQuery, filterValues);
+      const [medianResult] = await this.execute(medianQuery, filterValues);
       const medianRows = medianResult as AggRow[];
 
       if (groupExprs.length) {
@@ -501,7 +529,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
 
     dbLogger.trace(`🪲📜 MySQL Q: ${selectQuery} values: ${JSON.stringify(filterValues)}`);
     
-    const [results] = await this.client.execute(selectQuery, filterValues);
+    const [results] = await this.execute(selectQuery, filterValues);
     return (results as any[]).map((row: any) => {
       const newRow: Record<string, any> = {};
       for (const [key, value] of Object.entries(row as Record<string, any>)) {
@@ -526,7 +554,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     const { sql: where, values: filterValues } = this.whereClauseAndValues(normalizedFilters);
     const q = `SELECT COUNT(*) FROM ${tableName} ${where}`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(filterValues)}`);
-    const [results] = await this.client.execute(q, filterValues);
+    const [results] = await this.execute(q, filterValues);
     return +results[0]["COUNT(*)"];
   }
   
@@ -556,27 +584,32 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     }
 
     const placeholders = columns.map(() => '?').join(', ');
-    const values = columns.map((colName) => typeof record[colName] === 'undefined' ? null : record[colName]);
+    const values = columns.map((colName) => typeof record[colName] === 'undefined' ? null : this.numberToText(resource, record[colName], colName));
     const q = `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders})`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(values)}`);
-    const [ret] = await this.client.execute(q, values);
+    const [ret] = await this.execute(q, values);
     // insertId is the AUTO_INCREMENT value, so it is the new id only for an integer primary key
     const integerPrimaryKey = resource.dataSourceColumns.find((c) => c.primaryKey)?.type === AdminForthDataTypes.INTEGER;
     return integerPrimaryKey && ret.insertId ? ret.insertId : undefined as unknown as string;
   }
 
+  getRecordByPrimaryKeyWithOriginalTypes(resource: AdminForthResource, id: string): Promise<any> {
+    return super.getRecordByPrimaryKeyWithOriginalTypes(resource, this.numberToText(resource, id));
+  }
+
   async updateRecordOriginalValues({ resource, recordId,  newValues }: { resource: AdminForthResource; recordId: any; newValues: Record<string, any> }) {
-    const values = [...Object.values(newValues).map((value) => value ?? null), recordId];
+    const values = [...Object.entries(newValues).map(([col, value]) => this.numberToText(resource, value ?? null, col)), this.numberToText(resource, recordId)];
     const columnsWithPlaceholders = Object.keys(newValues).map((col) => `${col} = ?`).join(', ');
     const q = `UPDATE ${resource.table} SET ${columnsWithPlaceholders} WHERE ${this.getPrimaryKey(resource)} = ?`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(values)}`);
-    await this.client.execute(q, values);
+    await this.execute(q, values);
   }
 
   async deleteRecord({ resource, recordId }: { resource: AdminForthResource; recordId: any }): Promise<boolean> {
+    const values = [this.numberToText(resource, recordId)];
     const q = `DELETE FROM ${resource.table} WHERE ${this.getPrimaryKey(resource)} = ?`;
-    dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify([recordId])}`);
-    const res = await this.client.execute(q, [recordId]);
+    dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(values)}`);
+    const res = await this.execute(q, values);
     return res[0].affectedRows > 0;
   }
 
@@ -585,9 +618,10 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       return 0;
     }
     const placeholders = recordIds.map(() => '?').join(',');
+    const values = recordIds.map((recordId) => this.numberToText(resource, recordId));
     const query = `DELETE FROM ${resource.table} WHERE ${this.getPrimaryKey(resource)} IN (${placeholders})`;
-    dbLogger.trace(`🪲📜 MySQL Q: ${query} values: ${JSON.stringify([recordIds])}`);
-    const [result] = await this.client.execute(query, recordIds);
+    dbLogger.trace(`🪲📜 MySQL Q: ${query} values: ${JSON.stringify(values)}`);
+    const [result] = await this.execute(query, values);
     return result.affectedRows ?? 0;
   }
 

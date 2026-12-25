@@ -78,7 +78,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
 
   async getAllColumnsInTable(tableName: string): Promise<Array<{ name: string; sampleValue?: any }>> {
     const [columns] = await this.client.query(
-      `SELECT column_name AS COLUMN_NAME FROM information_schema.columns WHERE table_name = ? AND table_schema = DATABASE()`,
+      `SELECT column_name AS COLUMN_NAME FROM information_schema.columns WHERE table_name = ? AND table_schema = DATABASE() ORDER BY ordinal_position`,
       [tableName]
     );
   

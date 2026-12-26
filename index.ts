@@ -15,12 +15,24 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       if (!uri.searchParams.has('maxPreparedStatements')) {
         uri.searchParams.set('maxPreparedStatements', '100');
       }
+      // without TLS mysql2 needs this option to log in to MySQL 8 after its restart, set for a database on the same machine
+      if (!uri.searchParams.has('allowPublicKeyRetrieval') && /^(localhost|127\.[\d.]+|\[::1\])$/i.test(uri.hostname)) {
+        uri.searchParams.set('allowPublicKeyRetrieval', 'true');
+      }
       this.client = mysql.createPool({
         uri: uri.toString(),
         timezone: 'Z',
         // BIGINT past 2^53 comes as the exact string, a JS number would round it
         supportBigNumbers: true,
       });
+      if (!uri.searchParams.has('allowPublicKeyRetrieval')) {
+        this.client.pool.once('connection', ({ config, _handshakePacket }: any) => {
+          if (_handshakePacket?.authPluginName === 'caching_sha2_password' && !config.ssl && !config.serverPublicKey && !config.socketPath) {
+            afLogger.warn(`MySQL at ${config.host}/${config.database} is connected without TLS. A user with caching_sha2_password can fail to log in after a restart of MySQL. ` +
+              'Add ssl or allowPublicKeyRetrieval to the datasource URL, see https://adminforth.dev/docs/tutorial/connectors/#mysql');
+          }
+        });
+      }
     } catch (e) {
       afLogger.error(`Failed to connect to MySQL: ${e}`);
     }

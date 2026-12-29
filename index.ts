@@ -7,6 +7,9 @@ import { dbLogger, afLogger, checkIfFieldIsInsideResourceColumns } from 'adminfo
 
 dayjs.extend(utc);
 
+// modifiers can follow the name, as in `bigint unsigned` or `bigint(20)`
+const INTEGER_TYPE_RE = /^(int|mediumint|bigint)\b/;
+
 class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataSourceConnector {
 
   async setupClient(url: string): Promise<void> {
@@ -172,7 +175,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
         field._underlineType = 'tinyint';
         field.minValue = baseType.includes('unsigned') ? 0 : -32768;
         field.maxValue = baseType.includes('unsigned') ? 65535 : 32767;
-      } else if (baseType.startsWith('int') || baseType.endsWith('int')) {
+      } else if (INTEGER_TYPE_RE.test(baseType)) {
         field.type = AdminForthDataTypes.INTEGER;
         field._underlineType = 'int';
         field.minValue = baseType.includes('unsigned') ? 0 : null;

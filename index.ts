@@ -4,13 +4,29 @@ import { AdminForthResource, IAdminForthSingleFilter, IAdminForthAndOrFilter, IA
 import { AdminForthDataTypes,  AdminForthFilterOperators, AdminForthSortDirections, } from 'adminforth';
 import mysql from 'mysql2/promise';
 import { dbLogger, afLogger, checkIfFieldIsInsideResourceColumns } from 'adminforth';
+import type { SqlDialect } from 'adminforth';
 
 dayjs.extend(utc);
 
 // modifiers can follow the name, as in `bigint unsigned` or `bigint(20)`
 const INTEGER_TYPE_RE = /^(int|mediumint|bigint)\b/;
 
+// the collation of the column can ignore letter case and accents
+const asText = (field: string) => `CONVERT(${field} USING utf8mb4) COLLATE utf8mb4_bin`;
+
+const strictDialect: SqlDialect = {
+  placeholder: () => '?',
+  quoteIdentifier: (name) => `\`${name.replaceAll('`', '``')}\``,
+  // CHAR(92) is a backslash in every sql_mode
+  like: (field, pattern) => `${asText(field)} LIKE ${pattern()} ESCAPE CHAR(92)`,
+  ilike: (field, pattern) => `LOWER(${asText(field)}) LIKE LOWER(${pattern()}) ESCAPE CHAR(92)`,
+  containsAny: (field, items, _column, bind) =>
+    `IF(JSON_VALID(${field}), ${items.map((item) => `JSON_CONTAINS(${field}, ${bind(JSON.stringify(item))})`).join(' OR ')}, 0)`,
+  savesNullAsText: (column) => column._underlineType !== 'json',
+};
+
 class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataSourceConnector {
+  supportsStrictFilters = true;
 
   async setupClient(url: string): Promise<void> {
     try {
@@ -389,10 +405,14 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     }, []);
   }
 
-  whereClauseAndValues(filters: IAdminForthAndOrFilter) : {
+  whereClauseAndValues(filters: IAdminForthAndOrFilter, resource: AdminForthResource) : {
     sql: string,
     values: any[],
   } {
+    if (this.strictFilters) {
+      const { sql, params } = this.compileSqlFilter(filters, resource, strictDialect);
+      return { sql: `WHERE ${sql}`, values: params };
+    }
     return filters.subFilters.length ? {
       sql: `WHERE ${this.getFilterString(filters)}`,
       values: this.getFilterParams(filters)
@@ -446,7 +466,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       }
     }
 
-    const { sql: where, values: filterValues } = this.whereClauseAndValues(filters);
+    const { sql: where, values: filterValues } = this.whereClauseAndValues(filters, resource);
 
     type AggRow = { group?: string } & Record<string, number | string | null>;
 
@@ -526,7 +546,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     const selectedColumns = (columns ?? resource.dataSourceColumns).map((col: { name: string }) => `${col.name}`).join(', ');
     const tableName = resource.table;
     
-    const { sql: where, values: filterValues } = this.whereClauseAndValues(filters);
+    const { sql: where, values: filterValues } = this.whereClauseAndValues(filters, resource);
 
     if (sort.some(s => !checkIfFieldIsInsideResourceColumns(s.field, resource))) {
       throw new Error(`Invalid sort field: ${sort.find(s => !checkIfFieldIsInsideResourceColumns(s.field, resource))?.field}`);
@@ -566,7 +586,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       }
       normalizedFilters = filterValidation.normalizedFilters as IAdminForthAndOrFilter;
     }
-    const { sql: where, values: filterValues } = this.whereClauseAndValues(normalizedFilters);
+    const { sql: where, values: filterValues } = this.whereClauseAndValues(normalizedFilters, resource);
     const q = `SELECT COUNT(*) FROM ${tableName} ${where}`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(filterValues)}`);
     const [results] = await this.execute(q, filterValues);

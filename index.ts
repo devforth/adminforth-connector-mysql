@@ -11,12 +11,16 @@ dayjs.extend(utc);
 // modifiers can follow the name, as in `bigint unsigned` or `bigint(20)`
 const INTEGER_TYPE_RE = /^(int|mediumint|bigint)\b/;
 
+const quote = (name: string) => `\`${name.replaceAll('`', '``')}\``;
+// the config can hold database.table or a name that is quoted already
+const quoteTable = (name: string) => /(^|\.)\s*[`"]/.test(name) ? name : name.split('.').map((part) => quote(part.trim())).join('.');
+
 // the collation of the column can ignore letter case and accents
 const asText = (field: string) => `CONVERT(${field} USING utf8mb4) COLLATE utf8mb4_bin`;
 
 const strictDialect: SqlDialect = {
   placeholder: () => '?',
-  quoteIdentifier: (name) => `\`${name.replaceAll('`', '``')}\``,
+  quoteIdentifier: quote,
   // CHAR(92) is a backslash in every sql_mode
   like: (field, pattern) => `${asText(field)} LIKE ${pattern()} ESCAPE CHAR(92)`,
   ilike: (field, pattern) => `LOWER(${asText(field)}) LIKE LOWER(${pattern()}) ESCAPE CHAR(92)`,
@@ -172,7 +176,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
   }
 
   async discoverFields(resource: AdminForthResource, config: AdminForthConfig) {
-    const [results] = await this.client.execute("SHOW COLUMNS FROM " + resource.table);
+    const [results] = await this.client.execute("SHOW COLUMNS FROM " + quoteTable(resource.table));
     await this.hasMySQLCascadeFk(resource, config);
     const fieldTypes: Record<string, any> = {};
     (results as any[]).forEach((row: any) => {
@@ -310,6 +314,16 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       filter.value = this.numberToText(resource, filter.value, filter.field);
     } else if ([AdminForthFilterOperators.IN, AdminForthFilterOperators.NIN].includes(filter?.operator)) {
       filter.value = filter.value.map((value: any) => this.numberToText(resource, value, filter.field));
+      const isTime = resource.dataSourceColumns.find((c) => c.name === filter.field)?.type === AdminForthDataTypes.TIME;
+      if (isTime && filter.value.length > 1 && !filter.value.includes(null)) {
+        // in a prepared statement MySQL finds no TIME with IN and two or more values
+        const isIn = filter.operator === AdminForthFilterOperators.IN;
+        const subFilters = filter.value.map((value: any) => ({ field: filter.field, operator: isIn ? AdminForthFilterOperators.EQ : AdminForthFilterOperators.NE, value }));
+        if (!isIn && !(this as { strictFilters?: boolean }).strictFilters) {
+          subFilters.push({ field: filter.field, operator: AdminForthFilterOperators.IS_NOT_EMPTY, value: null });
+        }
+        result.normalizedFilters = { operator: isIn ? AdminForthFilterOperators.OR : AdminForthFilterOperators.AND, subFilters };
+      }
     }
     return result;
   }
@@ -318,14 +332,14 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     if ((filter as IAdminForthSingleFilter).field) {
       // Field-to-field comparison support
       if ((filter as IAdminForthSingleFilter).rightField) {
-        const left = (filter as IAdminForthSingleFilter).field;
-        const right = (filter as IAdminForthSingleFilter).rightField;
+        const left = quote((filter as IAdminForthSingleFilter).field as string);
+        const right = quote((filter as IAdminForthSingleFilter).rightField as string);
         const operator = this.OperatorsMap[(filter as any).operator as keyof typeof this.OperatorsMap] as string;
         return `${left} ${operator} ${right}`;
       }
       // filter is a Single filter
       let placeholder = '?';
-      let field = (filter as IAdminForthSingleFilter).field;
+      let field = quote((filter as IAdminForthSingleFilter).field as string);
       let operator = this.OperatorsMap[(filter as any).operator as keyof typeof this.OperatorsMap] as string;
       
       // Handle IS_EMPTY and IS_NOT_EMPTY operators
@@ -474,7 +488,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     let rows: AggRow[] = [];
     const hasNonMedian = selectParts.length > groupExprs.length;
     if (hasNonMedian) {
-      let query = `SELECT ${selectParts.join(', ')} FROM \`${tableName}\` ${where}`;
+      let query = `SELECT ${selectParts.join(', ')} FROM ${quoteTable(tableName)} ${where}`;
       if (groupExprs.length) query += ` GROUP BY ${groupExprs.join(', ')} ORDER BY ${groupExprs.join(', ')} ASC`;
       dbLogger.trace(`🪲📜 MySQL AGG Q: ${query} values: ${JSON.stringify(filterValues)}`);
       const [result] = await this.execute(query, filterValues);
@@ -496,7 +510,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
             SELECT ${groupSelect}, ${f},
               ROW_NUMBER() OVER (PARTITION BY ${groupExprs.join(', ')} ORDER BY ${f}) AS rn,
               COUNT(*) OVER (PARTITION BY ${groupExprs.join(', ')}) AS cnt
-            FROM \`${tableName}\` ${nullGuard}
+            FROM ${quoteTable(tableName)} ${nullGuard}
           ) t
           WHERE rn IN (FLOOR((cnt + 1) / 2.0), CEIL((cnt + 1) / 2.0))
           GROUP BY ${groupColumns}
@@ -509,7 +523,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
             SELECT ${f},
               ROW_NUMBER() OVER (ORDER BY ${f}) AS rn,
               COUNT(*) OVER () AS cnt
-            FROM \`${tableName}\` ${nullGuard}
+            FROM ${quoteTable(tableName)} ${nullGuard}
           ) t
           WHERE rn IN (FLOOR((cnt + 1) / 2.0), CEIL((cnt + 1) / 2.0))
         `;
@@ -543,7 +557,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
   }
 
   async getDataWithOriginalTypes({ resource, limit, offset, sort, filters, columns }: { resource: AdminForthResource; limit?: number; offset?: number; sort: Array<{ field: string; direction: AdminForthSortDirections }>; filters: IAdminForthAndOrFilter; columns?: Array<{ name: string }> }): Promise<any[]> {
-    const selectedColumns = (columns ?? resource.dataSourceColumns).map((col: { name: string }) => `${col.name}`).join(', ');
+    const selectedColumns = (columns ?? resource.dataSourceColumns).map((col: { name: string }) => quote(col.name)).join(', ');
     const tableName = resource.table;
     
     const { sql: where, values: filterValues } = this.whereClauseAndValues(filters, resource);
@@ -552,8 +566,8 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       throw new Error(`Invalid sort field: ${sort.find(s => !checkIfFieldIsInsideResourceColumns(s.field, resource))?.field}`);
     }
 
-    const orderBy = sort.length ? `ORDER BY ${sort.map((s: { field: string; direction: AdminForthSortDirections }) => `${s.field} ${this.SortDirectionsMap[s.direction]}`).join(', ')}` : '';
-    let selectQuery = `SELECT ${selectedColumns} FROM ${tableName}`;
+    const orderBy = sort.length ? `ORDER BY ${sort.map((s: { field: string; direction: AdminForthSortDirections }) => `${quote(s.field)} ${this.SortDirectionsMap[s.direction]}`).join(', ')}` : '';
+    let selectQuery = `SELECT ${selectedColumns} FROM ${quoteTable(tableName)}`;
     if (where) selectQuery += ` ${where}`;
     if (orderBy) selectQuery += ` ${orderBy}`;
     if ([limit, offset].some((v) => v != null && !(Number.isSafeInteger(v) && v >= 0))) {
@@ -587,7 +601,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       normalizedFilters = filterValidation.normalizedFilters as IAdminForthAndOrFilter;
     }
     const { sql: where, values: filterValues } = this.whereClauseAndValues(normalizedFilters, resource);
-    const q = `SELECT COUNT(*) FROM ${tableName} ${where}`;
+    const q = `SELECT COUNT(*) FROM ${quoteTable(tableName)} ${where}`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(filterValues)}`);
     const [results] = await this.execute(q, filterValues);
     return +results[0]["COUNT(*)"];
@@ -597,7 +611,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     const tableName = resource.table;
     const result: Record<string, { min: any; max: any }> = {};
     await Promise.all(columns.map(async (col: { name: string }) => {
-      const q = `SELECT MIN(${col.name}) as min, MAX(${col.name}) as max FROM ${tableName}`;
+      const q = `SELECT MIN(${quote(col.name)}) as min, MAX(${quote(col.name)}) as max FROM ${quoteTable(tableName)}`;
       dbLogger.trace(`🪲📜 MySQL Q: ${q}`);
       const [results] = await this.client.execute(q);
       const { min, max } = results[0];
@@ -620,7 +634,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
 
     const placeholders = columns.map(() => '?').join(', ');
     const values = columns.map((colName) => typeof record[colName] === 'undefined' ? null : this.numberToText(resource, record[colName], colName));
-    const q = `INSERT INTO ${tableName} (${columns.join(', ')}) VALUES (${placeholders})`;
+    const q = `INSERT INTO ${quoteTable(tableName)} (${columns.map(quote).join(', ')}) VALUES (${placeholders})`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(values)}`);
     const [ret] = await this.execute(q, values);
     // insertId is the AUTO_INCREMENT value, so it is the new id only for an integer primary key
@@ -634,15 +648,15 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
 
   async updateRecordOriginalValues({ resource, recordId,  newValues }: { resource: AdminForthResource; recordId: any; newValues: Record<string, any> }) {
     const values = [...Object.entries(newValues).map(([col, value]) => this.numberToText(resource, value ?? null, col)), this.numberToText(resource, recordId)];
-    const columnsWithPlaceholders = Object.keys(newValues).map((col) => `${col} = ?`).join(', ');
-    const q = `UPDATE ${resource.table} SET ${columnsWithPlaceholders} WHERE ${this.getPrimaryKey(resource)} = ?`;
+    const columnsWithPlaceholders = Object.keys(newValues).map((col) => `${quote(col)} = ?`).join(', ');
+    const q = `UPDATE ${quoteTable(resource.table)} SET ${columnsWithPlaceholders} WHERE ${quote(this.getPrimaryKey(resource))} = ?`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(values)}`);
     await this.execute(q, values);
   }
 
   async deleteRecord({ resource, recordId }: { resource: AdminForthResource; recordId: any }): Promise<boolean> {
     const values = [this.numberToText(resource, recordId)];
-    const q = `DELETE FROM ${resource.table} WHERE ${this.getPrimaryKey(resource)} = ?`;
+    const q = `DELETE FROM ${quoteTable(resource.table)} WHERE ${quote(this.getPrimaryKey(resource))} = ?`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(values)}`);
     const res = await this.execute(q, values);
     return res[0].affectedRows > 0;
@@ -654,7 +668,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     }
     const placeholders = recordIds.map(() => '?').join(',');
     const values = recordIds.map((recordId) => this.numberToText(resource, recordId));
-    const query = `DELETE FROM ${resource.table} WHERE ${this.getPrimaryKey(resource)} IN (${placeholders})`;
+    const query = `DELETE FROM ${quoteTable(resource.table)} WHERE ${quote(this.getPrimaryKey(resource))} IN (${placeholders})`;
     dbLogger.trace(`🪲📜 MySQL Q: ${query} values: ${JSON.stringify(values)}`);
     const [result] = await this.execute(query, values);
     return result.affectedRows ?? 0;

@@ -78,6 +78,15 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
     return typeof value === 'boolean' ? String(+value) : ['number', 'bigint'].includes(typeof value) ? String(value) : value;
   }
 
+  // MariaDB finds no row by 2026-12-02T10:00:00.000Z in UPDATE and DELETE, MySQL refuses a list of such ids
+  private keyToDb(resource: AdminForthResource, recordId: any): any {
+    const [column, ...others] = resource.dataSourceColumns.filter((c) => c.primaryKey);
+    // the time alone would also match other records of a composite key
+    return typeof recordId === 'string' && !others.length && ['date', 'timestamp'].includes(column?._underlineType as string)
+      ? recordId.replace(/^([\d-]+)T([\d:.]+)Z$/, '$1 $2')
+      : this.numberToText(resource, recordId);
+  }
+
   OperatorsMap = {
     [AdminForthFilterOperators.EQ]: '=',
     [AdminForthFilterOperators.NE]: '<>',
@@ -647,7 +656,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
   }
 
   async updateRecordOriginalValues({ resource, recordId,  newValues }: { resource: AdminForthResource; recordId: any; newValues: Record<string, any> }) {
-    const values = [...Object.entries(newValues).map(([col, value]) => this.numberToText(resource, value ?? null, col)), this.numberToText(resource, recordId)];
+    const values = [...Object.entries(newValues).map(([col, value]) => this.numberToText(resource, value ?? null, col)), this.keyToDb(resource, recordId)];
     const columnsWithPlaceholders = Object.keys(newValues).map((col) => `${quote(col)} = ?`).join(', ');
     const q = `UPDATE ${quoteTable(resource.table)} SET ${columnsWithPlaceholders} WHERE ${quote(this.getPrimaryKey(resource))} = ?`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(values)}`);
@@ -655,7 +664,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
   }
 
   async deleteRecord({ resource, recordId }: { resource: AdminForthResource; recordId: any }): Promise<boolean> {
-    const values = [this.numberToText(resource, recordId)];
+    const values = [this.keyToDb(resource, recordId)];
     const q = `DELETE FROM ${quoteTable(resource.table)} WHERE ${quote(this.getPrimaryKey(resource))} = ?`;
     dbLogger.trace(`🪲📜 MySQL Q: ${q} values: ${JSON.stringify(values)}`);
     const res = await this.execute(q, values);
@@ -667,7 +676,7 @@ class MysqlConnector extends AdminForthBaseConnector implements IAdminForthDataS
       return 0;
     }
     const placeholders = recordIds.map(() => '?').join(',');
-    const values = recordIds.map((recordId) => this.numberToText(resource, recordId));
+    const values = recordIds.map((recordId) => this.keyToDb(resource, recordId));
     const query = `DELETE FROM ${quoteTable(resource.table)} WHERE ${quote(this.getPrimaryKey(resource))} IN (${placeholders})`;
     dbLogger.trace(`🪲📜 MySQL Q: ${query} values: ${JSON.stringify(values)}`);
     const [result] = await this.execute(query, values);
